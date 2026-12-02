@@ -1,11 +1,11 @@
-刀模贴图助手 DielineUV 0.4.20
+刀模贴图助手 DielineUV 0.4.21
 
 Windows 安装
 1. 完整解压到固定目录。在 Rhino 输入 PlugInManager，点击“安装”。
 2. Rhino 7（含 7.1）安装 Rhino7/DielineUV.rhp。
    Rhino 8 默认 .NET 模式安装 Rhino8/DielineUV.rhp（Rhino 8.21 或更新版本）；
    Rhino 8 的 .NET Framework 模式安装 Rhino7 目录中的 .rhp。
-3. 升级后完全退出并重启 Rhino。输入 DielineUV，标题应显示 0.4.20。
+3. 升级后完全退出并重启 Rhino。输入 DielineUV，标题应显示 0.4.21。
    原有 manifest.json 和 mapping.3dm 可以继续使用。
 
 macOS 安装
@@ -171,3 +171,5 @@ https://developer.rhino3d.com/en/guides/rhinocommon/plugin-installers-mac/
 按用户要求未启动本机 Rhino 实机验证；自动检查不能代替实际选面及渲染验证。
 透明材质参考：https://docs.mcneel.com/rhino/7mac/help/en-us/commands/materials.htm
 Rhino 7 遮罩约定参考：https://github.com/mcneel/RhinoCycles/blob/rhino-7.0/Shaders/RhinoFullNxt.cs
+
+0.4.21 使用新的椴木板纹理。旧工程在「调整现有贴图的单 / 双面、背面 / 侧边材质」中重新应用，即可更新内置木纹。

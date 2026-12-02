@@ -316,7 +316,7 @@ namespace DielineUV
                 Uv = uv, Triangles = triangles.ToArray(), Material = material };
         }
 
-        private const string PortableInstructions = "DielineUV 0.4.20 通用模型\r\n\r\n" +
+        private const string PortableInstructions = "DielineUV 0.4.21 通用模型\r\n\r\n" +
             "优先导入 model.glb：模型、逐顶点 UV、材质和图片均在同一文件中。\r\n" +
             "不支持 GLB 的软件可导入 model.obj；必须同时保留 model.mtl 与 textures 文件夹，不能只拷贝 OBJ。\r\n" +
             "模型坐标单位为米、Y 轴向上。OBJ 导入时如需指定单位和向上轴，请按此设置。\r\n" +

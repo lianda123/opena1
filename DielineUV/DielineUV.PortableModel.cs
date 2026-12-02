@@ -187,7 +187,7 @@ namespace DielineUV
                         "alphaMode", material.Alpha || material.BaseColor[3] < 1 ? "BLEND" : "OPAQUE", "doubleSided", true));
                 }
                 int dataLength = (int)binary.Length;
-                var document = O("asset", O("version", "2.0", "generator", "DielineUV 0.4.20"), "scene", 0,
+                var document = O("asset", O("version", "2.0", "generator", "DielineUV 0.4.21"), "scene", 0,
                     "scenes", new[] { O("nodes", Enumerable.Range(0, parts.Count).ToArray()) }, "nodes", nodes, "meshes", meshes,
                     "materials", gltfMaterials,
                     "buffers", new[] { O("byteLength", dataLength) }, "bufferViews", views, "accessors", accessors);

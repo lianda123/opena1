@@ -78,6 +78,7 @@ namespace DielineUV
 
         private static string EncodeFinishSpec(FinishSpec spec)
         {
+            if (spec.Kind == "texture" && IsBuiltInWood(spec.Texture)) return "builtin:wood";
             return spec.Kind == "texture" ? "t:" + Convert.ToBase64String(System.Text.Encoding.UTF8.GetBytes(spec.Texture)) :
                 "c:" + spec.Color.R.ToString("X2") + spec.Color.G.ToString("X2") + spec.Color.B.ToString("X2");
         }
@@ -85,6 +86,7 @@ namespace DielineUV
         private static FinishSpec DecodeFinishSpec(string text)
         {
             if (string.IsNullOrWhiteSpace(text)) return null;
+            if (text == "builtin:wood") return new FinishSpec { Kind = "texture", Texture = BuiltInTexture("Wood") };
             if (text.StartsWith("c:", StringComparison.Ordinal))
             {
                 int value;
@@ -94,6 +96,7 @@ namespace DielineUV
             if (text.StartsWith("t:", StringComparison.Ordinal))
             {
                 var path = System.Text.Encoding.UTF8.GetString(Convert.FromBase64String(text.Substring(2)));
+                if (IsBuiltInWood(path)) path = BuiltInTexture("Wood");
                 if (!File.Exists(path)) throw new FileNotFoundException("找不到上次选择的板材图片，请重新选择板材材质。", path);
                 return new FinishSpec { Kind = "texture", Texture = path };
             }
@@ -102,7 +105,7 @@ namespace DielineUV
 
         private static FinishSpec ChooseFinishSpec(string prompt, bool back)
         {
-            var options = new List<string> { back ? "沿用首件背面材质（首次与侧面相同）" : "沿用首件当前材质（整框统一）", "棕色", "自定义颜色", "密度板原色（图片材质）", "木板原色（图片材质）", "选择其他材质图片" };
+            var options = new List<string> { back ? "沿用首件背面材质（首次与侧面相同）" : "沿用首件当前材质（整框统一）", "棕色", "自定义颜色", "密度板原色（图片材质）", "椴木板原色（图片材质）", "选择其他材质图片" };
             if (back) options.Add("与侧面材质相同");
             var choice = Dialogs.ShowListBox(Title, prompt, options) as string;
             if (choice == null) return null;
@@ -143,16 +146,34 @@ namespace DielineUV
             return target;
         }
 
+        private const string WoodCacheFile = "DielineUV-Wood-491f1b52846c.png";
+
+        private static bool IsBuiltInWood(string path)
+        {
+            if (string.IsNullOrEmpty(path)) return false;
+            string normalized = path.Replace('\\', '/');
+            const string folder = "/DielineUV/textures/";
+            return normalized.EndsWith(folder + "DielineUV-0414-Wood.png", StringComparison.OrdinalIgnoreCase) ||
+                normalized.EndsWith(folder + WoodCacheFile, StringComparison.OrdinalIgnoreCase);
+        }
+
         private static string BuiltInTexture(string name)
         {
             // Embed the supplied images so a single RHP is sufficient on both platforms.
-            var path = Path.Combine(TextureCache(), "DielineUV-0414-" + name + ".png");
+            var path = Path.Combine(TextureCache(), name == "Wood" ? WoodCacheFile : "DielineUV-0414-" + name + ".png");
             if (!File.Exists(path))
             {
                 using (var resource = typeof(DielineUVCommand).Assembly.GetManifestResourceStream("DielineUV.Textures." + name + ".png"))
                 {
                     if (resource == null) throw new InvalidDataException("安装包缺少板材图片 " + name + "。");
-                    using (var file = File.Create(path)) resource.CopyTo(file);
+                    var temp = path + "." + Guid.NewGuid().ToString("N") + ".tmp";
+                    try
+                    {
+                        using (var file = File.Create(temp)) resource.CopyTo(file);
+                        try { File.Move(temp, path); }
+                        catch (IOException) when (File.Exists(path)) { }
+                    }
+                    finally { if (File.Exists(temp)) File.Delete(temp); }
                 }
             }
             return path;
