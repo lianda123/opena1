@@ -108,8 +108,15 @@ namespace DielineUV
 
         private static Curve[] JoinLayoutLoops(Curve[] guides, double tolerance)
         {
+            return JoinLayoutLoops(guides, tolerance, 0, out _);
+        }
+
+        private static Curve[] JoinLayoutLoops(Curve[] guides, double tolerance, double maxGap, out Curve[] repaired)
+        {
             var closed = new List<Curve>();
             var open = new List<Curve>();
+            var fragments = new List<Curve>();
+            repaired = new Curve[0];
             try
             {
                 foreach (var guide in guides)
@@ -126,118 +133,223 @@ namespace DielineUV
                 }
                 if (open.Count != 0)
                     foreach (var curve in Curve.JoinCurves(open, tolerance) ?? new Curve[0])
-                        if (curve.IsClosed) closed.Add(curve);
-                        else curve.Dispose();
+                        (curve.IsClosed ? closed : fragments).Add(curve);
+                if (maxGap > tolerance)
+                    repaired = CloseOutlineGaps(fragments, tolerance, maxGap);
                 return closed.ToArray();
             }
-            finally { foreach (var curve in open) curve.Dispose(); }
+            finally
+            {
+                foreach (var curve in open) curve.Dispose();
+                foreach (var curve in fragments) curve.Dispose();
+            }
+        }
+
+        private static Curve[] CloseOutlineGaps(List<Curve> fragments, double tolerance, double maxGap)
+        {
+            var endpoints = fragments.SelectMany(curve => new[] { curve.PointAtStart, curve.PointAtEnd }).ToArray();
+            var cycles = OutlineGaps.FindCycles(endpoints.Select(p => p.X).ToArray(),
+                endpoints.Select(p => p.Y).ToArray(), maxGap);
+            var repaired = new List<Curve>();
+            foreach (var cycle in cycles)
+            {
+                var fillers = new List<Curve>();
+                try
+                {
+                    for (int i = 0; i < cycle.Length; i++)
+                    {
+                        int exit = cycle[i] ^ 1;
+                        int entry = cycle[(i + 1) % cycle.Length];
+                        if (endpoints[exit].DistanceTo(endpoints[entry]) > tolerance)
+                            fillers.Add(BridgeOutlineGap(fragments[exit / 2], exit % 2 == 1,
+                                fragments[entry / 2], entry % 2 == 1, tolerance));
+                    }
+                    if (fillers.Count == 0) continue;
+                    var joined = Curve.JoinCurves(cycle.Select(endpoint => fragments[endpoint / 2]).Concat(fillers),
+                        tolerance) ?? new Curve[0];
+                    if (joined.Length == 1 && joined[0].IsClosed)
+                        repaired.Add(joined[0]);
+                    else
+                        foreach (var curve in joined) curve.Dispose();
+                }
+                finally { foreach (var filler in fillers) filler.Dispose(); }
+            }
+            return repaired.ToArray();
+        }
+
+        private static Curve BridgeOutlineGap(Curve a, bool aEnd, Curve b, bool bEnd, double tolerance)
+        {
+            var start = aEnd ? a.PointAtEnd : a.PointAtStart;
+            var end = bEnd ? b.PointAtEnd : b.PointAtStart;
+            var exit = aEnd ? a.TangentAtEnd : -a.TangentAtStart;
+            var entry = bEnd ? -b.TangentAtEnd : b.TangentAtStart;
+            var chord = end - start;
+            if (!exit.Unitize() || !entry.Unitize()) return new LineCurve(start, end);
+            double distance = chord.Length;
+            double turn = Vector3d.CrossProduct(exit, entry).Z;
+            bool straightEnds = a.CurvatureAt(aEnd ? a.Domain.T1 : a.Domain.T0).Length * distance < 1e-6 &&
+                b.CurvatureAt(bEnd ? b.Domain.T1 : b.Domain.T0).Length * distance < 1e-6;
+            if (straightEnds && Math.Abs(turn) > 0.05)
+            {
+                // Extend straight edges back to their missing corner, leaving the actual edges untouched.
+                double first = Vector3d.CrossProduct(chord, entry).Z / turn;
+                double second = Vector3d.CrossProduct(exit, chord).Z / turn;
+                if (first > tolerance && second > tolerance && first + second <= distance * 2)
+                    return new PolylineCurve(new[] { start, start + exit * first, end });
+            }
+            else if (!straightEnds)
+            {
+                var arc = new Arc(start, exit, end);
+                if (arc.IsValid && arc.Length <= distance * 1.25)
+                {
+                    var curve = new ArcCurve(arc);
+                    if (curve.TangentAtEnd * entry > 0.9999) return curve;
+                    curve.Dispose();
+                }
+                if (exit * chord > distance * 0.6 && entry * chord > distance * 0.6)
+                {
+                    var curve = NurbsCurve.Create(false, 3,
+                        new[] { start, start + exit * (distance / 3), end - entry * (distance / 3), end });
+                    if (curve != null) return curve;
+                }
+            }
+            return new LineCurve(start, end);
         }
 
         private static List<Transform> FindBoardAlignments(GeometryBase source, Curve[] guides, double tolerance,
+            double maxGap, out bool usedGap, out Point3d[] markers)
+        {
+            usedGap = false;
+            markers = new Point3d[0];
+            using (var board = ReadBoardOutline(source, tolerance))
+            {
+                if (board == null) return new List<Transform>();
+                var closed = JoinLayoutLoops(guides, tolerance, maxGap, out var repaired);
+                try
+                {
+                    if (repaired.Length > 0)
+                    {
+                        var result = MatchBoardOutlines(source, board, closed.Concat(repaired).ToArray(),
+                            tolerance, true, out markers);
+                        if (result.Count > 0)
+                        {
+                            usedGap = true;
+                            return result;
+                        }
+                    }
+                    return MatchBoardOutlines(source, board, closed, tolerance, false, out markers);
+                }
+                finally
+                {
+                    foreach (var curve in closed) curve.Dispose();
+                    foreach (var curve in repaired) curve.Dispose();
+                }
+            }
+        }
+
+        private static List<Transform> MatchBoardOutlines(GeometryBase source, BoardOutline board,
+            Curve[] targetLoops, double tolerance, bool gapRepair,
             out Point3d[] markers)
         {
             markers = new Point3d[0];
             var matches = new List<Transform>();
-            using (var board = ReadBoardOutline(source, tolerance))
+            var sourceHoles = new List<Curve>();
+            try
             {
-                if (board == null) return matches;
-                var targetLoops = JoinLayoutLoops(guides, tolerance);
-                var sourceHoles = new List<Curve>();
-                try
+                var target = LargestClosedCurve(targetLoops, tolerance);
+                if (target == null) return matches;
+                var targetHoles = targetLoops.Where(curve => curve != target).ToArray();
+                if (targetHoles.Any(hole => Curve.PlanarClosedCurveRelationship(
+                    target, hole, Plane.WorldXY, tolerance) != RegionContainment.BInsideA))
+                    return matches;
+                var toPlane = Transform.PlaneToPlane(board.Plane, Plane.WorldXY);
+                using (var outer = board.Outer.DuplicateCurve())
                 {
-                    var target = LargestClosedCurve(targetLoops, tolerance);
-                    if (target == null) return matches;
-                    var targetHoles = targetLoops.Where(curve => curve != target).ToArray();
-                    if (targetHoles.Any(hole => Curve.PlanarClosedCurveRelationship(
-                        target, hole, Plane.WorldXY, tolerance) != RegionContainment.BInsideA))
+                    if (!outer.Transform(toPlane) || Math.Abs(outer.GetLength() - target.GetLength()) > tolerance * 4)
                         return matches;
-                    var toPlane = Transform.PlaneToPlane(board.Plane, Plane.WorldXY);
-                    using (var outer = board.Outer.DuplicateCurve())
+                    Point3d sourceCenter, targetCenter;
+                    double sourceArea, targetArea;
+                    if (!MeasureOutline(outer, tolerance, out sourceCenter, out sourceArea) ||
+                        !MeasureOutline(target, tolerance, out targetCenter, out targetArea) ||
+                        Math.Abs(sourceArea - targetArea) > tolerance * target.GetLength())
+                        return matches;
+
+                    foreach (var hole in board.Holes)
                     {
-                        if (!outer.Transform(toPlane) || Math.Abs(outer.GetLength() - target.GetLength()) > tolerance * 4)
-                            return matches;
-                        Point3d sourceCenter, targetCenter;
-                        double sourceArea, targetArea;
-                        if (!MeasureOutline(outer, tolerance, out sourceCenter, out sourceArea) ||
-                            !MeasureOutline(target, tolerance, out targetCenter, out targetArea) ||
-                            Math.Abs(sourceArea - targetArea) > tolerance * target.GetLength())
-                            return matches;
-
-                        foreach (var hole in board.Holes)
-                        {
-                            var projected = hole.DuplicateCurve();
-                            if (projected.Transform(toPlane)) sourceHoles.Add(projected);
-                            else projected.Dispose();
-                        }
-                        Point3d sourceAnchor;
-                        Point3d[] targetAnchors;
-                        Circle sourceCircle, targetCircle;
-                        if (outer.TryGetCircle(out sourceCircle, tolerance) && target.TryGetCircle(out targetCircle, tolerance))
-                        {
-                            sourceAnchor = HoleCenters(sourceHoles, tolerance)
-                                .Where(center => center.DistanceTo(sourceCenter) > tolerance)
-                                .OrderByDescending(center => center.DistanceToSquared(sourceCenter))
-                                .DefaultIfEmpty(Point3d.Unset).First();
-                            double radius = sourceAnchor.IsValid ? sourceAnchor.DistanceTo(sourceCenter) : 0;
-                            targetAnchors = HoleCenters(targetHoles, tolerance)
-                                .Where(center => radius > tolerance && Math.Abs(center.DistanceTo(targetCenter) - radius) <= tolerance)
-                                .ToArray();
-                            if (targetAnchors.Length == 0)
-                            {
-                                sourceAnchor = sourceCenter + Vector3d.XAxis;
-                                targetAnchors = new[] { targetCenter + Vector3d.XAxis, targetCenter + Vector3d.YAxis,
-                                    targetCenter - Vector3d.XAxis, targetCenter - Vector3d.YAxis };
-                            }
-                        }
-                        else
-                        {
-                            sourceAnchor = FarthestOutlinePoints(outer, sourceCenter, tolerance).FirstOrDefault();
-                            double radius = sourceAnchor.DistanceTo(sourceCenter);
-                            targetAnchors = FarthestOutlinePoints(target, targetCenter, tolerance)
-                                .Where(point => Math.Abs(point.DistanceTo(targetCenter) - radius) <= tolerance * 2).ToArray();
-                        }
-                        if (sourceAnchor.DistanceTo(sourceCenter) <= tolerance || targetAnchors.Length == 0) return matches;
-
-                        markers = new[] { board.Outer.PointAtStart, board.Outer.PointAtNormalizedLength(0.27),
-                            board.Outer.PointAtNormalizedLength(0.61) };
-                        var sourcePoints = SampleOutline(outer);
-                        var targetPoints = SampleOutline(target);
-                        var targetBounds = target.GetBoundingBox(true);
-                        int bestHoleCount = -1;
-                        foreach (var anchor in targetAnchors)
-                            for (int mirrored = 0; mirrored < 2; mirrored++)
-                            {
-                                var direction = sourceAnchor - sourceCenter;
-                                var targetDirection = anchor - targetCenter;
-                                double sourceAngle = Math.Atan2(mirrored == 0 ? direction.Y : -direction.Y, direction.X);
-                                double targetAngle = Math.Atan2(targetDirection.Y, targetDirection.X);
-                                var reflection = mirrored == 0 ? Transform.Identity
-                                    : Transform.Mirror(new Plane(Point3d.Origin, Vector3d.YAxis));
-                                var alignment = Transform.Translation(targetCenter - Point3d.Origin) *
-                                    Transform.Rotation(targetAngle - sourceAngle, Vector3d.ZAxis, Point3d.Origin) *
-                                    reflection * Transform.Translation(Point3d.Origin - sourceCenter);
-                                var worldAlignment = alignment * toPlane;
-                                if (!SameOutline(outer, target, sourcePoints, targetPoints, alignment, tolerance) ||
-                                    !SameXYBounds(source.GetBoundingBox(worldAlignment), targetBounds, tolerance * 2))
-                                    continue;
-                                int holeCount = CountMatchingHoles(sourceHoles, targetHoles, alignment, tolerance);
-                                if (holeCount < bestHoleCount) continue;
-                                if (holeCount > bestHoleCount)
-                                {
-                                    matches.Clear();
-                                    bestHoleCount = holeCount;
-                                }
-                                if (!SameAlignment(matches, worldAlignment, markers, tolerance))
-                                    matches.Add(worldAlignment);
-                            }
-                        return matches;
+                        var projected = hole.DuplicateCurve();
+                        if (projected.Transform(toPlane)) sourceHoles.Add(projected);
+                        else projected.Dispose();
                     }
+                    Point3d sourceAnchor;
+                    Point3d[] targetAnchors;
+                    Circle sourceCircle, targetCircle;
+                    if (outer.TryGetCircle(out sourceCircle, tolerance) &&
+                        (target.TryGetCircle(out targetCircle, tolerance) || gapRepair &&
+                        SampleOutline(target).All(point =>
+                            Math.Abs(point.DistanceTo(targetCenter) - sourceCircle.Radius) <= tolerance)))
+                    {
+                        sourceAnchor = HoleCenters(sourceHoles, tolerance)
+                            .Where(center => center.DistanceTo(sourceCenter) > tolerance)
+                            .OrderByDescending(center => center.DistanceToSquared(sourceCenter))
+                            .DefaultIfEmpty(Point3d.Unset).First();
+                        double radius = sourceAnchor.IsValid ? sourceAnchor.DistanceTo(sourceCenter) : 0;
+                        targetAnchors = HoleCenters(targetHoles, tolerance)
+                            .Where(center => radius > tolerance && Math.Abs(center.DistanceTo(targetCenter) - radius) <= tolerance)
+                            .ToArray();
+                        if (targetAnchors.Length == 0)
+                        {
+                            sourceAnchor = sourceCenter + Vector3d.XAxis;
+                            targetAnchors = new[] { targetCenter + Vector3d.XAxis, targetCenter + Vector3d.YAxis,
+                                targetCenter - Vector3d.XAxis, targetCenter - Vector3d.YAxis };
+                        }
+                    }
+                    else
+                    {
+                        sourceAnchor = FarthestOutlinePoints(outer, sourceCenter, tolerance).FirstOrDefault();
+                        double radius = sourceAnchor.DistanceTo(sourceCenter);
+                        targetAnchors = FarthestOutlinePoints(target, targetCenter, tolerance)
+                            .Where(point => Math.Abs(point.DistanceTo(targetCenter) - radius) <= tolerance * 2).ToArray();
+                    }
+                    if (sourceAnchor.DistanceTo(sourceCenter) <= tolerance || targetAnchors.Length == 0) return matches;
+
+                    markers = new[] { board.Outer.PointAtStart, board.Outer.PointAtNormalizedLength(0.27),
+                        board.Outer.PointAtNormalizedLength(0.61) };
+                    var sourcePoints = SampleOutline(outer);
+                    var targetPoints = SampleOutline(target);
+                    var targetBounds = target.GetBoundingBox(true);
+                    int bestHoleCount = -1;
+                    foreach (var anchor in targetAnchors)
+                        for (int mirrored = 0; mirrored < 2; mirrored++)
+                        {
+                            var direction = sourceAnchor - sourceCenter;
+                            var targetDirection = anchor - targetCenter;
+                            double sourceAngle = Math.Atan2(mirrored == 0 ? direction.Y : -direction.Y, direction.X);
+                            double targetAngle = Math.Atan2(targetDirection.Y, targetDirection.X);
+                            var reflection = mirrored == 0 ? Transform.Identity
+                                : Transform.Mirror(new Plane(Point3d.Origin, Vector3d.YAxis));
+                            var alignment = Transform.Translation(targetCenter - Point3d.Origin) *
+                                Transform.Rotation(targetAngle - sourceAngle, Vector3d.ZAxis, Point3d.Origin) *
+                                reflection * Transform.Translation(Point3d.Origin - sourceCenter);
+                            var worldAlignment = alignment * toPlane;
+                            if (!SameOutline(outer, target, sourcePoints, targetPoints, alignment, tolerance) ||
+                                !SameXYBounds(source.GetBoundingBox(worldAlignment), targetBounds, tolerance * 2))
+                                continue;
+                            int holeCount = CountMatchingHoles(sourceHoles, targetHoles, alignment, tolerance);
+                            if (holeCount < bestHoleCount) continue;
+                            if (holeCount > bestHoleCount)
+                            {
+                                matches.Clear();
+                                bestHoleCount = holeCount;
+                            }
+                            if (!SameAlignment(matches, worldAlignment, markers, tolerance))
+                                matches.Add(worldAlignment);
+                        }
+                    return matches;
                 }
-                finally
-                {
-                    foreach (var curve in targetLoops) curve.Dispose();
-                    foreach (var curve in sourceHoles) curve.Dispose();
-                }
+            }
+            finally
+            {
+                foreach (var curve in sourceHoles) curve.Dispose();
             }
         }
 

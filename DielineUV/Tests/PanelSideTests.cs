@@ -42,6 +42,6 @@ internal static class Program
         TransparentPixelTests.Run();
         MultiExportTests.Run();
         PortableExportTests.Run();
+        OutlineGapTests.Run();
     }
 }
-

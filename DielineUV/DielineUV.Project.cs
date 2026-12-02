@@ -42,10 +42,11 @@ namespace DielineUV
         private static Result ExportProject(RhinoDoc doc)
         {
             string lastFolder = null;
+            var gapMillimeters = new OptionDouble(OutlineGaps.DefaultMillimeters, 0, OutlineGaps.MaximumMillimeters);
             int exported = 0;
             while (true)
             {
-                var result = ExportOneProject(doc, ref lastFolder);
+                var result = ExportOneProject(doc, ref lastFolder, ref gapMillimeters);
                 if (result != Result.Success)
                     return exported > 0 && result == Result.Cancel ? Result.Success : result;
                 exported++;
@@ -56,7 +57,7 @@ namespace DielineUV
             }
         }
 
-        private static Result ExportOneProject(RhinoDoc doc, ref string lastFolder)
+        private static Result ExportOneProject(RhinoDoc doc, ref string lastFolder, ref OptionDouble gapMillimeters)
         {
             var frame = SelectFrame(doc);
             if (frame == null) return Result.Cancel;
@@ -76,7 +77,8 @@ namespace DielineUV
             {
                 while (true)
                 {
-                    if (progress != null && !BindParts(doc, frame, tolerance, ref bindingMode, parts, progress)) return Result.Cancel;
+                    if (progress != null && !BindParts(doc, frame, tolerance, ref bindingMode, ref gapMillimeters, parts, progress))
+                        return Result.Cancel;
                     progress?.RestoreVisibility();
                     using (var dialog = new SelectFolderDialog { Title = "选择项目贴图模板的保存位置（取消可返回继续绑定）" })
                     {
@@ -376,8 +378,10 @@ namespace DielineUV
         }
 
         private static bool BindParts(RhinoDoc doc, Canvas frame, double tolerance, ref int bindingMode,
-            List<ProjectPart> parts, BindingProgress progress)
+            ref OptionDouble gapMillimeters, List<ProjectPart> parts, BindingProgress progress)
         {
+            double unitsPerMillimeter = RhinoMath.UnitScale(UnitSystem.Millimeters, doc.ModelUnitSystem);
+            if (!(unitsPerMillimeter > 0) || double.IsInfinity(unitsPerMillimeter)) unitsPerMillimeter = 1;
             while (true)
             {
                 bool automatic = bindingMode == 0;
@@ -391,6 +395,9 @@ namespace DielineUV
                     int auto = picker.AddOption(new LocalizeStringPair("Automatic", "自动对齐"));
                     int manual = picker.AddOption(new LocalizeStringPair("Manual", "手动绑定"));
                     int neutral = picker.AddOption(new LocalizeStringPair("Bend", "折弯刀模"));
+                    if (automatic)
+                        picker.AddOptionDouble(new LocalizeStringPair("BridgeGap", "断点公差"), ref gapMillimeters,
+                            "输入允许跨越的单个断点宽度（毫米，0 关闭断点补齐）");
                     int display = picker.AddOption(progress.HideLayout
                         ? new LocalizeStringPair("GreenLayout", "刀模标绿")
                         : new LocalizeStringPair("HideLayout", "隐藏刀模"));
@@ -437,7 +444,8 @@ namespace DielineUV
                     if (automatic)
                     {
                         Point3d[] markers;
-                        var alignments = FindBoardAlignments(source.Geometry, guides, tolerance, out markers);
+                        var alignments = FindBoardAlignments(source.Geometry, guides, tolerance,
+                            gapMillimeters.CurrentValue * unitsPerMillimeter, out bool usedGap, out markers);
                         alignments.RemoveAll(transform => !InsideFrame(source.Geometry.GetBoundingBox(transform), frame, tolerance));
                         if (alignments.Count == 0)
                         {
@@ -448,6 +456,8 @@ namespace DielineUV
                         }
                         else if (!ChooseBoardAlignment(doc, alignments, markers, guides[0].GetBoundingBox(true).Center.Z, out registration))
                             continue;
+                        else if (usedGap)
+                            RhinoApp.WriteLine("已跨过断点自动对齐，原刀模断点保留。");
                     }
                     if (bindBend)
                     {
@@ -818,4 +828,3 @@ namespace DielineUV
         }
     }
 }
-

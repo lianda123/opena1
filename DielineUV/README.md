@@ -1,11 +1,11 @@
-刀模贴图助手 DielineUV 0.4.21
+刀模贴图助手 DielineUV 0.4.22
 
 Windows 安装
 1. 完整解压到固定目录。在 Rhino 输入 PlugInManager，点击“安装”。
 2. Rhino 7（含 7.1）安装 Rhino7/DielineUV.rhp。
    Rhino 8 默认 .NET 模式安装 Rhino8/DielineUV.rhp（Rhino 8.21 或更新版本）；
    Rhino 8 的 .NET Framework 模式安装 Rhino7 目录中的 .rhp。
-3. 升级后完全退出并重启 Rhino。输入 DielineUV，标题应显示 0.4.21。
+3. 升级后完全退出并重启 Rhino。输入 DielineUV，标题应显示 0.4.22。
    原有 manifest.json 和 mapping.3dm 可以继续使用。
 
 macOS 安装
@@ -173,3 +173,5 @@ https://developer.rhino3d.com/en/guides/rhinocommon/plugin-installers-mac/
 Rhino 7 遮罩约定参考：https://github.com/mcneel/RhinoCycles/blob/rhino-7.0/Shaders/RhinoFullNxt.cs
 
 0.4.21 使用新的椴木板纹理。旧工程在「调整现有贴图的单 / 双面、背面 / 侧边材质」中重新应用，即可更新内置木纹。
+
+0.4.22 支持带断点的平板刀模自动对齐。进入「选择原件和刀模（自动对齐）」，选三维原件，再把同一零件的所有轮廓段一起框选并确认。断点公差默认 1 mm，可在选择原件时用「断点公差（BridgeGap）」调整为 0–5 mm，设为 0 关闭补齐。对齐用临时补齐的轮廓，Rhino 刀模和导出的模板保留原始断点。

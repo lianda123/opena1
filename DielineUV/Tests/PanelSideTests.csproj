@@ -15,6 +15,7 @@
     <Compile Include="MultiExportTests.cs" />
     <Compile Include="../DielineUV.PortableModel.cs" Link="PortableModel.cs" />
     <Compile Include="PortableExportTests.cs" />
+    <Compile Include="../DielineUV.OutlineGaps.cs" Link="OutlineGaps.cs" />
+    <Compile Include="OutlineGapTests.cs" />
   </ItemGroup>
 </Project>
-

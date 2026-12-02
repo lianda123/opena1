@@ -15,6 +15,7 @@
     <Compile Include="DielineUV.BindingProgress.cs" />
     <Compile Include="DielineUV.Fold.cs" />
     <Compile Include="DielineUV.Alignment.cs" />
+    <Compile Include="DielineUV.OutlineGaps.cs" />
     <Compile Include="DielineUV.GeometryCheck.cs" />
     <Compile Include="DielineUV.SideMaterials.cs" />
     <Compile Include="DielineUV.Finishes.cs" />
@@ -43,4 +44,3 @@
     <Copy SourceFiles="$(TargetPath)" DestinationFiles="$(TargetDir)DielineUV.rhp" />
   </Target>
 </Project>
-
